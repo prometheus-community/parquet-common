@@ -27,6 +27,7 @@ import (
 	"github.com/oklog/ulid/v2"
 	"github.com/parquet-go/parquet-go"
 	"github.com/pkg/errors"
+	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/storage"
 	"github.com/prometheus/prometheus/tsdb"
@@ -47,8 +48,8 @@ var DefaultConvertOpts = convertOpts{
 	rowGroupSize:       1e6,
 	colDuration:        time.Hour * 8,
 	numRowGroups:       math.MaxInt32,
-	sortedLabels:       []string{labels.MetricName},
-	bloomfilterLabels:  []string{labels.MetricName},
+	sortedLabels:       []string{model.MetricNameLabel},
+	bloomfilterLabels:  []string{model.MetricNameLabel},
 	pageBufferSize:     parquet.DefaultPageBufferSize,
 	writeBufferSize:    parquet.DefaultWriteBufferSize,
 	columnPageBuffers:  parquet.DefaultWriterConfig().ColumnPageBuffers,

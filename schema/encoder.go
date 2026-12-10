@@ -27,6 +27,15 @@ import (
 	"github.com/prometheus/prometheus/tsdb/chunks"
 )
 
+var supportedChunkEncodings = []chunkenc.Encoding{
+	chunkenc.EncXOR,
+	chunkenc.EncHistogram,
+	chunkenc.EncFloatHistogram,
+	chunkenc.EncXOR2,
+	chunkenc.EncHistogramST,
+	chunkenc.EncFloatHistogramST,
+}
+
 type PrometheusParquetChunksEncoder struct {
 	schema          *TSDBSchema
 	samplesPerChunk int
@@ -41,7 +50,8 @@ func NewPrometheusParquetChunksEncoder(schema *TSDBSchema, samplesPerChunk int) 
 
 // Encode re-encodes Prometheus chunks from the given iterator into a format optimized for Parquet storage.
 // It takes chunks (typically for one day) and redistributes the samples across data columns based on the schema's
-// time-based partitioning. The function handles three chunk encodings: XOR (float), Histogram, and FloatHistogram.
+// time-based partitioning. The function handles float, histogram, and float histogram chunks,
+// including their start-timestamp-aware encodings.
 //
 // The encoding process:
 // 1. Sorts input chunks by minimum timestamp
@@ -72,7 +82,7 @@ func (e *PrometheusParquetChunksEncoder) Encode(it chunks.Iterator) ([][]byte, e
 		reEncodedChunks[i] = make(map[chunkenc.Encoding][]*chunks.Meta)
 		reEncodedChunksAppenders[i] = make(map[chunkenc.Encoding]chunkenc.Appender)
 
-		for _, enc := range []chunkenc.Encoding{chunkenc.EncXOR, chunkenc.EncHistogram, chunkenc.EncFloatHistogram} {
+		for _, enc := range supportedChunkEncodings {
 			nChunk, app, err := e.cutNewChunk(enc)
 			if err != nil {
 				return nil, err
@@ -85,8 +95,9 @@ func (e *PrometheusParquetChunksEncoder) Encode(it chunks.Iterator) ([][]byte, e
 	var sampleIt chunkenc.Iterator
 	for _, chk := range chks {
 		sampleIt = chk.Chunk.Iterator(sampleIt)
-		switch chk.Chunk.Encoding() {
-		case chunkenc.EncXOR:
+		enc := chk.Chunk.Encoding()
+		switch enc {
+		case chunkenc.EncXOR, chunkenc.EncXOR2:
 			for vt := sampleIt.Next(); vt != chunkenc.ValNone; vt = sampleIt.Next() {
 				if vt != chunkenc.ValFloat {
 					return nil, fmt.Errorf("found value type %v in float chunk", vt)
@@ -94,8 +105,8 @@ func (e *PrometheusParquetChunksEncoder) Encode(it chunks.Iterator) ([][]byte, e
 				t, v := sampleIt.At()
 
 				chkIdx := e.schema.DataColumIdx(t)
-				reEncodedChunksAppenders[chkIdx][chunkenc.EncXOR].Append(t, v)
-				chunk := reEncodedChunks[chkIdx][chunkenc.EncXOR][len(reEncodedChunks[chkIdx][chunkenc.EncXOR])-1]
+				reEncodedChunksAppenders[chkIdx][enc].Append(sampleIt.AtST(), t, v)
+				chunk := reEncodedChunks[chkIdx][enc][len(reEncodedChunks[chkIdx][enc])-1]
 				if t < chunk.MinTime {
 					chunk.MinTime = t
 				}
@@ -103,16 +114,16 @@ func (e *PrometheusParquetChunksEncoder) Encode(it chunks.Iterator) ([][]byte, e
 					chunk.MaxTime = t
 				}
 				if chunk.Chunk.NumSamples() >= e.samplesPerChunk {
-					nChunk, app, err := e.cutNewChunk(chunkenc.EncXOR)
+					nChunk, app, err := e.cutNewChunk(enc)
 					if err != nil {
 						return nil, err
 					}
 
-					reEncodedChunks[chkIdx][chunkenc.EncXOR] = append(reEncodedChunks[chkIdx][chunkenc.EncXOR], nChunk)
-					reEncodedChunksAppenders[chkIdx][chunkenc.EncXOR] = app
+					reEncodedChunks[chkIdx][enc] = append(reEncodedChunks[chkIdx][enc], nChunk)
+					reEncodedChunksAppenders[chkIdx][enc] = app
 				}
 			}
-		case chunkenc.EncFloatHistogram:
+		case chunkenc.EncFloatHistogram, chunkenc.EncFloatHistogramST:
 			for vt := sampleIt.Next(); vt != chunkenc.ValNone; vt = sampleIt.Next() {
 				if vt != chunkenc.ValFloatHistogram {
 					return nil, fmt.Errorf("found value type %v in float histogram chunk", vt)
@@ -120,21 +131,21 @@ func (e *PrometheusParquetChunksEncoder) Encode(it chunks.Iterator) ([][]byte, e
 				t, v := sampleIt.AtFloatHistogram(nil)
 
 				chkIdx := e.schema.DataColumIdx(t)
-				newC, recoded, app, err := reEncodedChunksAppenders[chkIdx][chunkenc.EncFloatHistogram].AppendFloatHistogram(nil, t, v, false)
+				newC, recoded, app, err := reEncodedChunksAppenders[chkIdx][enc].AppendFloatHistogram(nil, sampleIt.AtST(), t, v, false)
 				if err != nil {
 					return nil, err
 				}
-				reEncodedChunksAppenders[chkIdx][chunkenc.EncFloatHistogram] = app
+				reEncodedChunksAppenders[chkIdx][enc] = app
 				if newC != nil {
 					if !recoded {
-						reEncodedChunks[chkIdx][chunkenc.EncFloatHistogram] = append(reEncodedChunks[chkIdx][chunkenc.EncFloatHistogram], &chunks.Meta{
+						reEncodedChunks[chkIdx][enc] = append(reEncodedChunks[chkIdx][enc], &chunks.Meta{
 							MinTime: math.MaxInt64,
 						})
 					}
-					reEncodedChunks[chkIdx][chunkenc.EncFloatHistogram][len(reEncodedChunks[chkIdx][chunkenc.EncFloatHistogram])-1].Chunk = newC
+					reEncodedChunks[chkIdx][enc][len(reEncodedChunks[chkIdx][enc])-1].Chunk = newC
 				}
 
-				chunk := reEncodedChunks[chkIdx][chunkenc.EncFloatHistogram][len(reEncodedChunks[chkIdx][chunkenc.EncFloatHistogram])-1]
+				chunk := reEncodedChunks[chkIdx][enc][len(reEncodedChunks[chkIdx][enc])-1]
 				if t < chunk.MinTime {
 					chunk.MinTime = t
 				}
@@ -143,16 +154,16 @@ func (e *PrometheusParquetChunksEncoder) Encode(it chunks.Iterator) ([][]byte, e
 				}
 
 				if chunk.Chunk.NumSamples() >= e.samplesPerChunk {
-					nChunk, app, err := e.cutNewChunk(chunkenc.EncFloatHistogram)
+					nChunk, app, err := e.cutNewChunk(enc)
 					if err != nil {
 						return nil, err
 					}
 
-					reEncodedChunks[chkIdx][chunkenc.EncFloatHistogram] = append(reEncodedChunks[chkIdx][chunkenc.EncFloatHistogram], nChunk)
-					reEncodedChunksAppenders[chkIdx][chunkenc.EncFloatHistogram] = app
+					reEncodedChunks[chkIdx][enc] = append(reEncodedChunks[chkIdx][enc], nChunk)
+					reEncodedChunksAppenders[chkIdx][enc] = app
 				}
 			}
-		case chunkenc.EncHistogram:
+		case chunkenc.EncHistogram, chunkenc.EncHistogramST:
 			for vt := sampleIt.Next(); vt != chunkenc.ValNone; vt = sampleIt.Next() {
 				if vt != chunkenc.ValHistogram {
 					return nil, fmt.Errorf("found value type %v in histogram chunk", vt)
@@ -160,21 +171,21 @@ func (e *PrometheusParquetChunksEncoder) Encode(it chunks.Iterator) ([][]byte, e
 				t, v := sampleIt.AtHistogram(nil)
 
 				chkIdx := e.schema.DataColumIdx(t)
-				newC, recoded, app, err := reEncodedChunksAppenders[chkIdx][chunkenc.EncHistogram].AppendHistogram(nil, t, v, false)
+				newC, recoded, app, err := reEncodedChunksAppenders[chkIdx][enc].AppendHistogram(nil, sampleIt.AtST(), t, v, false)
 				if err != nil {
 					return nil, err
 				}
-				reEncodedChunksAppenders[chkIdx][chunkenc.EncHistogram] = app
+				reEncodedChunksAppenders[chkIdx][enc] = app
 				if newC != nil {
 					if !recoded {
-						reEncodedChunks[chkIdx][chunkenc.EncHistogram] = append(reEncodedChunks[chkIdx][chunkenc.EncHistogram], &chunks.Meta{
+						reEncodedChunks[chkIdx][enc] = append(reEncodedChunks[chkIdx][enc], &chunks.Meta{
 							MinTime: math.MaxInt64,
 						})
 					}
-					reEncodedChunks[chkIdx][chunkenc.EncHistogram][len(reEncodedChunks[chkIdx][chunkenc.EncHistogram])-1].Chunk = newC
+					reEncodedChunks[chkIdx][enc][len(reEncodedChunks[chkIdx][enc])-1].Chunk = newC
 				}
 
-				chunk := reEncodedChunks[chkIdx][chunkenc.EncHistogram][len(reEncodedChunks[chkIdx][chunkenc.EncHistogram])-1]
+				chunk := reEncodedChunks[chkIdx][enc][len(reEncodedChunks[chkIdx][enc])-1]
 				if t < chunk.MinTime {
 					chunk.MinTime = t
 				}
@@ -183,13 +194,13 @@ func (e *PrometheusParquetChunksEncoder) Encode(it chunks.Iterator) ([][]byte, e
 				}
 
 				if chunk.Chunk.NumSamples() >= e.samplesPerChunk {
-					nChunk, app, err := e.cutNewChunk(chunkenc.EncHistogram)
+					nChunk, app, err := e.cutNewChunk(enc)
 					if err != nil {
 						return nil, err
 					}
 
-					reEncodedChunks[chkIdx][chunkenc.EncHistogram] = append(reEncodedChunks[chkIdx][chunkenc.EncHistogram], nChunk)
-					reEncodedChunksAppenders[chkIdx][chunkenc.EncHistogram] = app
+					reEncodedChunks[chkIdx][enc] = append(reEncodedChunks[chkIdx][enc], nChunk)
+					reEncodedChunksAppenders[chkIdx][enc] = app
 				}
 			}
 		default:
@@ -200,7 +211,7 @@ func (e *PrometheusParquetChunksEncoder) Encode(it chunks.Iterator) ([][]byte, e
 	result := make([][]byte, dataColSize)
 
 	for i, chunks := range reEncodedChunks {
-		for _, enc := range []chunkenc.Encoding{chunkenc.EncXOR, chunkenc.EncHistogram, chunkenc.EncFloatHistogram} {
+		for _, enc := range supportedChunkEncodings {
 			for _, chk := range chunks[enc] {
 				if chk.Chunk.NumSamples() == 0 {
 					continue
@@ -222,17 +233,9 @@ func (e *PrometheusParquetChunksEncoder) Encode(it chunks.Iterator) ([][]byte, e
 }
 
 func (e *PrometheusParquetChunksEncoder) cutNewChunk(enc chunkenc.Encoding) (*chunks.Meta, chunkenc.Appender, error) {
-	var chunk chunkenc.Chunk
-
-	switch enc {
-	case chunkenc.EncXOR:
-		chunk = chunkenc.NewXORChunk()
-	case chunkenc.EncHistogram:
-		chunk = chunkenc.NewHistogramChunk()
-	case chunkenc.EncFloatHistogram:
-		chunk = chunkenc.NewFloatHistogramChunk()
-	default:
-		return nil, nil, fmt.Errorf("unknown encoding %v", enc)
+	chunk, err := chunkenc.NewEmptyChunk(enc)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	nChunk := &chunks.Meta{

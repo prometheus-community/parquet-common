@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/util/teststorage"
 	"github.com/stretchr/testify/require"
@@ -44,7 +45,7 @@ func GenerateTestData(t testing.TB, st *teststorage.TestStorage, ctx context.Con
 	for i := 0; i < cfg.TotalMetricNames; i++ {
 		for n := 0; n < cfg.MetricsPerMetricName; n++ {
 			builder.Reset()
-			builder.Add(labels.MetricName, fmt.Sprintf("metric_%d", i))
+			builder.Add(model.MetricNameLabel, fmt.Sprintf("metric_%d", i))
 			builder.Add("unique", fmt.Sprintf("unique_%d", n))
 
 			for j := 0; j < cfg.NumberOfLabels; j++ {

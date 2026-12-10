@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/promqltest"
 	"github.com/prometheus/prometheus/storage"
@@ -98,7 +99,7 @@ load_with_nhcb 1m
 
 func generateHistogram(t *testing.T, app storage.Appender) {
 	for i := 0; i < 20; i++ {
-		_, err := app.AppendHistogram(0, labels.FromStrings(labels.MetricName, "histogram"), int64(i), tsdbutil.GenerateTestCustomBucketsHistogram(int64(i%10)), nil)
+		_, err := app.AppendHistogram(0, labels.FromStrings(model.MetricNameLabel, "histogram"), int64(i), tsdbutil.GenerateTestCustomBucketsHistogram(int64(i%10)), nil)
 		require.NoError(t, err)
 	}
 }
