@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prometheus/prometheus/model/labels"
+	"github.com/prometheus/common/model"
 	"github.com/stretchr/testify/require"
 )
 
@@ -53,12 +53,12 @@ func Test_DataCols(t *testing.T) {
 
 func Test_LabelCols(t *testing.T) {
 	b := NewBuilder(0, time.Hour.Milliseconds(), time.Hour.Milliseconds())
-	b.AddLabelNameColumn("test", labels.MetricName)
+	b.AddLabelNameColumn("test", model.MetricNameLabel)
 	s, err := b.Build()
 	require.NoError(t, err)
 	_, ok := s.Schema.Lookup(LabelToColumn("test"))
 	require.True(t, ok)
-	_, ok = s.Schema.Lookup(LabelToColumn(labels.MetricName))
+	_, ok = s.Schema.Lookup(LabelToColumn(model.MetricNameLabel))
 	require.True(t, ok)
 	require.Equal(t, b.metadata[DataColSizeMd], fmt.Sprintf("%v", time.Hour.Milliseconds()))
 }

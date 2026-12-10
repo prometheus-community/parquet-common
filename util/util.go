@@ -20,7 +20,7 @@ import (
 )
 
 func YoloString(buf []byte) string {
-	return *((*string)(unsafe.Pointer(&buf)))
+	return *(*string)(unsafe.Pointer(&buf))
 }
 
 func CloneRows(rows []parquet.Row) []parquet.Row {

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/parquet-go/parquet-go"
+	"github.com/prometheus/common/model"
 	"github.com/prometheus/common/promslog"
 	"github.com/prometheus/prometheus/model/labels"
 	prom_storage "github.com/prometheus/prometheus/storage"
@@ -66,13 +67,13 @@ func TestMaterializeE2E(t *testing.T) {
 	t.Run("QueryByMetricName", func(t *testing.T) {
 		for i := 0; i < 50; i++ {
 			name := fmt.Sprintf("metric_%d", rand.Int()%cfg.TotalMetricNames)
-			eq := Equal(schema.LabelToColumn(labels.MetricName), parquet.ValueOf(name))
+			eq := Equal(schema.LabelToColumn(model.MetricNameLabel), parquet.ValueOf(name))
 
 			found := query(t, data.MinTime, data.MaxTime, shard, eq)
 			require.Len(t, found, cfg.MetricsPerMetricName, fmt.Sprintf("metric_%d", i))
 
 			for _, series := range found {
-				require.Equal(t, series.Labels().Get(labels.MetricName), name)
+				require.Equal(t, series.Labels().Get(model.MetricNameLabel), name)
 				require.Contains(t, data.SeriesHash, series.Labels().Hash())
 
 				totalSamples := 0
@@ -90,7 +91,7 @@ func TestMaterializeE2E(t *testing.T) {
 
 	t.Run("QueryByTimeRange", func(t *testing.T) {
 		colDuration := time.Hour
-		c1 := Equal(schema.LabelToColumn(labels.MetricName), parquet.ValueOf("metric_0"))
+		c1 := Equal(schema.LabelToColumn(model.MetricNameLabel), parquet.ValueOf("metric_0"))
 		c2 := Equal(schema.LabelToColumn("unique"), parquet.ValueOf("unique_0"))
 
 		// Test first column only

@@ -25,14 +25,15 @@ import (
 	"time"
 
 	"github.com/parquet-go/parquet-go"
+	"github.com/prometheus/common/model"
 	"github.com/prometheus/common/promslog"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql"
+	"github.com/prometheus/prometheus/promql/parser"
 	"github.com/prometheus/prometheus/promql/promqltest"
 	prom_storage "github.com/prometheus/prometheus/storage"
 	"github.com/prometheus/prometheus/tsdb/chunkenc"
 	"github.com/prometheus/prometheus/util/teststorage"
-	"github.com/prometheus/prometheus/util/testutil"
 	"github.com/stretchr/testify/require"
 
 	"github.com/prometheus-community/parquet-common/convert"
@@ -55,13 +56,15 @@ func TestPromQLAcceptance(t *testing.T) {
 		NoStepSubqueryIntervalFn: func(_ int64) int64 { return 30 * time.Second.Milliseconds() },
 		LookbackDelta:            5 * time.Minute,
 		EnableDelayedNameRemoval: true,
+		UseStartTimestamps:       true,
+		Parser:                   parser.NewParser(promqltest.TestParserOpts),
 	}
 
 	engine := promql.NewEngine(opts)
 	t.Cleanup(func() { _ = engine.Close() })
 
-	promqltest.RunBuiltinTestsWithStorage(&parallelTest{T: t}, engine, func(tt testutil.T) prom_storage.Storage {
-		return &acceptanceTestStorage{t: t, st: teststorage.New(tt)}
+	promqltest.RunBuiltinTestsWithStorage(&parallelTest{T: t}, engine, func(tt testing.TB) prom_storage.Storage {
+		return &acceptanceTestStorage{t: t, st: promqltest.NewBuiltinTestStorage(tt)}
 	})
 }
 
@@ -83,6 +86,10 @@ type acceptanceTestStorage struct {
 
 func (st *acceptanceTestStorage) Appender(ctx context.Context) prom_storage.Appender {
 	return st.st.Appender(ctx)
+}
+
+func (st *acceptanceTestStorage) AppenderV2(ctx context.Context) prom_storage.AppenderV2 {
+	return st.st.AppenderV2(ctx)
 }
 
 func (st *acceptanceTestStorage) ChunkQuerier(int64, int64) (prom_storage.ChunkQuerier, error) {
@@ -187,7 +194,7 @@ func TestQueryable(t *testing.T) {
 				convert.WithColDuration(time.Hour),
 				convert.WithRowGroupSize(500),
 				convert.WithPageBufferSize(300),
-				convert.WithSortBy(fmt.Sprintf("%s,%s", labels.MetricName, "label_name_1")),
+				convert.WithSortBy(fmt.Sprintf("%s,%s", model.MetricNameLabel, "label_name_1")),
 			},
 		},
 	}
@@ -211,12 +218,12 @@ func TestQueryable(t *testing.T) {
 			t.Run("QueryByMetricName", func(t *testing.T) {
 				for i := 0; i < 50; i++ {
 					name := fmt.Sprintf("metric_%d", rand.Int()%cfg.TotalMetricNames)
-					matchers := []*labels.Matcher{labels.MustNewMatcher(labels.MatchEqual, labels.MetricName, name)}
+					matchers := []*labels.Matcher{labels.MustNewMatcher(labels.MatchEqual, model.MetricNameLabel, name)}
 					sFound := queryWithQueryable(t, data.MinTime, data.MaxTime, shard, nil, matchers...)
 					totalFound := 0
 					for _, series := range sFound {
 						totalFound++
-						require.Equal(t, series.Labels().Get(labels.MetricName), name)
+						require.Equal(t, series.Labels().Get(model.MetricNameLabel), name)
 						require.Contains(t, data.SeriesHash, series.Labels().Hash())
 					}
 					require.Equal(t, cfg.MetricsPerMetricName, totalFound)
@@ -227,14 +234,14 @@ func TestQueryable(t *testing.T) {
 				for i := 0; i < 50; i++ {
 					name := fmt.Sprintf("metric_%d", rand.Int()%cfg.TotalMetricNames)
 					matchers := []*labels.Matcher{
-						labels.MustNewMatcher(labels.MatchEqual, labels.MetricName, name),
+						labels.MustNewMatcher(labels.MatchEqual, model.MetricNameLabel, name),
 						labels.MustNewMatcher(labels.MatchEqual, "label_name_1", "label_value_1"),
 					}
 					sFound := queryWithQueryable(t, data.MinTime, data.MaxTime, shard, nil, matchers...)
 					totalFound := 0
 					for _, series := range sFound {
 						totalFound++
-						require.Equal(t, series.Labels().Get(labels.MetricName), name)
+						require.Equal(t, series.Labels().Get(model.MetricNameLabel), name)
 						require.Equal(t, series.Labels().Get("label_name_1"), "label_value_1")
 						require.Contains(t, data.SeriesHash, series.Labels().Hash())
 					}
@@ -288,17 +295,17 @@ func TestQueryable(t *testing.T) {
 				querier, err := queryable.Querier(data.MinTime, data.MaxTime)
 				require.NoError(t, err)
 				t.Run("Without Matchers", func(t *testing.T) {
-					lValues, _, err := querier.LabelValues(context.Background(), labels.MetricName, nil)
+					lValues, _, err := querier.LabelValues(context.Background(), model.MetricNameLabel, nil)
 					require.NoError(t, err)
-					expectedLabelValues, err := ir.SortedLabelValues(context.Background(), labels.MetricName, nil)
+					expectedLabelValues, err := ir.SortedLabelValues(context.Background(), model.MetricNameLabel, nil)
 					require.NoError(t, err)
 					require.Equal(t, expectedLabelValues, lValues)
 				})
 
 				t.Run("With Matchers", func(t *testing.T) {
-					lValues, _, err := querier.LabelValues(context.Background(), labels.MetricName, nil, labels.MustNewMatcher(labels.MatchEqual, "random_name_0", "random_value_0"))
+					lValues, _, err := querier.LabelValues(context.Background(), model.MetricNameLabel, nil, labels.MustNewMatcher(labels.MatchEqual, "random_name_0", "random_value_0"))
 					require.NoError(t, err)
-					expectedLabelValues, err := ir.SortedLabelValues(context.Background(), labels.MetricName, nil, labels.MustNewMatcher(labels.MatchEqual, "random_name_0", "random_value_0"))
+					expectedLabelValues, err := ir.SortedLabelValues(context.Background(), model.MetricNameLabel, nil, labels.MustNewMatcher(labels.MatchEqual, "random_name_0", "random_value_0"))
 					require.NoError(t, err)
 					require.Equal(t, expectedLabelValues, lValues)
 				})
@@ -581,7 +588,7 @@ eval instant at 60s http_requests_total{route=~".+"}
 	{__name__="http_requests_total", pod="nginx-3", route="/"} 6
 `
 
-	promqltest.RunTestWithStorage(t, load, engine, func(tt testutil.T) prom_storage.Storage {
+	promqltest.RunTestWithStorage(t, load, engine, func(tt testing.TB) prom_storage.Storage {
 		return &acceptanceTestStorage{t: t, st: teststorage.New(tt)}
 	})
 }

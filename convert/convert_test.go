@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/parquet-go/parquet-go"
+	"github.com/prometheus/common/model"
 	"github.com/prometheus/common/promslog"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/tsdb"
@@ -102,7 +103,7 @@ func Test_Convert_TSDB(t *testing.T) {
 			h := st.Head()
 
 			opts := []ConvertOption{
-				WithSortBy(labels.MetricName, "bar"),
+				WithSortBy(model.MetricNameLabel, "bar"),
 				WithColDuration(tt.dataColDuration),
 				WithNumRowGroups(4),
 				WithRowGroupSize(100),
@@ -188,8 +189,8 @@ func Test_Convert_TSDB(t *testing.T) {
 
 			// make sure the series are sorted
 			for i := 0; i < len(allSeries)-1; i++ {
-				require.LessOrEqual(t, allSeries[i].Get(labels.MetricName), allSeries[i+1].Get(labels.MetricName))
-				if allSeries[i].Get(labels.MetricName) == allSeries[i+1].Get(labels.MetricName) {
+				require.LessOrEqual(t, allSeries[i].Get(model.MetricNameLabel), allSeries[i+1].Get(model.MetricNameLabel))
+				if allSeries[i].Get(model.MetricNameLabel) == allSeries[i+1].Get(model.MetricNameLabel) {
 					require.LessOrEqual(t, allSeries[i].Get("bar"), allSeries[i+1].Get("bar"))
 				}
 			}
@@ -263,7 +264,7 @@ func Test_Convert_TSDB_SingleRowReader(t *testing.T) {
 
 			// Don't specify WithNumRowGroups to trigger singleTSDBRowReader path (defaults to math.MaxInt32)
 			opts := []ConvertOption{
-				WithSortBy(labels.MetricName, "bar"),
+				WithSortBy(model.MetricNameLabel, "bar"),
 				WithColDuration(tt.dataColDuration),
 				WithRowGroupSize(100),
 				WithReadConcurrency(4),
@@ -337,8 +338,8 @@ func Test_Convert_TSDB_SingleRowReader(t *testing.T) {
 
 			// make sure the series are sorted
 			for i := 0; i < len(allSeries)-1; i++ {
-				require.LessOrEqual(t, allSeries[i].Get(labels.MetricName), allSeries[i+1].Get(labels.MetricName))
-				if allSeries[i].Get(labels.MetricName) == allSeries[i+1].Get(labels.MetricName) {
+				require.LessOrEqual(t, allSeries[i].Get(model.MetricNameLabel), allSeries[i+1].Get(model.MetricNameLabel))
+				if allSeries[i].Get(model.MetricNameLabel) == allSeries[i+1].Get(model.MetricNameLabel) {
 					require.LessOrEqual(t, allSeries[i].Get("bar"), allSeries[i+1].Get("bar"))
 				}
 			}
@@ -464,7 +465,7 @@ func BenchmarkConvertTSDBParallel(b *testing.B) {
 					// hold max row groups constant and calculate row group sizes.
 					const numRowGroups = 4
 					opts := []ConvertOption{
-						WithSortBy(labels.MetricName),
+						WithSortBy(model.MetricNameLabel),
 						WithNumRowGroups(numRowGroups),
 						WithWriteConcurrency(tc.shardWriteParallelism),
 						// Read concurrency is per-shardWriter;
@@ -529,7 +530,7 @@ func Test_CreateParquetWithReducedTimestampSamples(t *testing.T) {
 		[]Convertible{h},
 		promslog.NewNopLogger(),
 		WithColDuration(datColDuration),
-		WithSortBy(labels.MetricName),
+		WithSortBy(model.MetricNameLabel),
 		WithColumnPageBuffers(parquet.NewFileBufferPool(t.TempDir(), "buffers.*")),
 	)
 
@@ -582,21 +583,21 @@ func Test_BlockHasOnlySomeSeriesInConvertTime(t *testing.T) {
 
 	// one series before convert time
 	_, err = app.Append(0, labels.FromStrings(
-		labels.MetricName, fmt.Sprintf("metric_%d", 0),
+		model.MetricNameLabel, fmt.Sprintf("metric_%d", 0),
 		"i", fmt.Sprintf("%v", 0),
 	), 0, float64(0))
 	require.NoError(t, err)
 
 	// one series inside convert time
 	_, err = app.Append(0, labels.FromStrings(
-		labels.MetricName, fmt.Sprintf("metric_%d", 1),
+		model.MetricNameLabel, fmt.Sprintf("metric_%d", 1),
 		"i", fmt.Sprintf("%v", 1),
 	), 11, float64(0))
 	require.NoError(t, err)
 
 	// one series after convert time
 	_, err = app.Append(0, labels.FromStrings(
-		labels.MetricName, fmt.Sprintf("metric_%d", 2),
+		model.MetricNameLabel, fmt.Sprintf("metric_%d", 2),
 		"i", fmt.Sprintf("%v", 2),
 	), 21, float64(0))
 	require.NoError(t, err)
@@ -604,7 +605,7 @@ func Test_BlockHasOnlySomeSeriesInConvertTime(t *testing.T) {
 	// many series inside convert time
 	for i := 0; i != 240; i++ {
 		_, err = app.Append(0, labels.FromStrings(
-			labels.MetricName, fmt.Sprintf("metric_%d", i+3),
+			model.MetricNameLabel, fmt.Sprintf("metric_%d", i+3),
 			"i", fmt.Sprintf("%v", 1),
 		), 11, float64(0))
 		require.NoError(t, err)
@@ -660,7 +661,7 @@ func Test_SortedLabels(t *testing.T) {
 		// Some very random series
 		for i := 0; i < 240; i++ {
 			_, err := app.Append(0, labels.FromStrings(
-				labels.MetricName, fmt.Sprintf("%v", rand.Int31()),
+				model.MetricNameLabel, fmt.Sprintf("%v", rand.Int31()),
 				"type", fmt.Sprintf("block_%v", si),
 				"zzz", fmt.Sprintf("%v", rand.Int31()),
 				"i", fmt.Sprintf("%v", i),
@@ -678,7 +679,7 @@ func Test_SortedLabels(t *testing.T) {
 		for j := 0; j < 2; j++ {
 			app := storages[int(rand.Int31())%len(storages)].Appender(ctx)
 			lbls := labels.FromStrings(
-				labels.MetricName, name,
+				model.MetricNameLabel, name,
 				"type", "duplicated",
 				"zzz", zzz,
 				"i", fmt.Sprintf("%v", i),
@@ -706,7 +707,7 @@ func Test_SortedLabels(t *testing.T) {
 		heads,
 		promslog.NewNopLogger(),
 		WithColDuration(time.Minute*10),
-		WithSortBy("zzz", labels.MetricName),
+		WithSortBy("zzz", model.MetricNameLabel),
 		WithColumnPageBuffers(parquet.NewFileBufferPool(t.TempDir(), "buffers.*")),
 		WithNumRowGroups(numRowGroups),
 		WithRowGroupSize(rowGroupSize),
@@ -736,7 +737,7 @@ func Test_SortedLabels(t *testing.T) {
 		for i := 0; i < len(series)-1; i++ {
 			require.LessOrEqual(t, series[i].Get("zzz"), series[i+1].Get("zzz"))
 			if series[i].Get("zzz") == series[i+1].Get("zzz") {
-				require.LessOrEqual(t, series[i].Get(labels.MetricName), series[i+1].Get(labels.MetricName))
+				require.LessOrEqual(t, series[i].Get(model.MetricNameLabel), series[i+1].Get(model.MetricNameLabel))
 			}
 			require.Len(t, chunks[i], 1)
 			st := chunks[i][0].Chunk.Iterator(nil)
@@ -820,7 +821,7 @@ func createHighCardinalityTestData(t *testing.T, uniqueLabelNames, labelsPerSeri
 	for seriesIdx := 0; seriesIdx < numSeries && labelNameCounter < uniqueLabelNames; seriesIdx++ {
 		// Create labels for this series
 		seriesLabels := make([]string, 0, labelsPerSeries*2+2)
-		seriesLabels = append(seriesLabels, labels.MetricName, fmt.Sprintf("metric_%d", seriesIdx))
+		seriesLabels = append(seriesLabels, model.MetricNameLabel, fmt.Sprintf("metric_%d", seriesIdx))
 
 		// Add unique label names to this series
 		for i := 0; i < labelsPerSeries && labelNameCounter < uniqueLabelNames; i++ {

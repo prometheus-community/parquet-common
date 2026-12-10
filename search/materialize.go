@@ -150,6 +150,10 @@ func (m *Materializer) Materialize(ctx context.Context, hints *prom_storage.Sele
 		attribute.Int("row_ranges_count", len(rr)),
 	)
 
+	if !skipChunks && (mint > m.s.MaxTs || maxt < m.s.MinTs) {
+		return NewNoChunksConcreteLabelsSeriesSet(nil), nil
+	}
+
 	if err := m.checkRowCountQuota(rr); err != nil {
 		span.SetAttributes(attribute.String("quota_failure", "row_count"))
 		return nil, err
